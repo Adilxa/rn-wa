@@ -1,56 +1,213 @@
-# Welcome to your Expo app 👋
+# Pulse Console
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Мобильное приложение для управления WhatsApp-рассылками: вход по одноразовому коду, три роли с разными уровнями доступа, список рассылок с экраном деталей и реальная интеграция с WhatsApp Messaging API.
 
-## Get started
+Expo SDK 57 · React Native 0.86 · React 19.2 · expo-router · Feature-Sliced Design.
 
-1. Install dependencies
+---
 
-   ```bash
-   npm install
-   ```
+## Что внутри
 
-2. Start the app
+| Требование | Как реализовано |
+| --- | --- |
+| Защищённые роуты | Группы `(auth)` / `(protected)` в expo-router + гварды в layout-файлах |
+| Несколько ролей | `viewer` / `manager` / `admin` с матрицей прав и иерархией рангов |
+| Несколько уровней защиты | Пять уровней: от группы роутов до отключения отдельных действий |
+| Список + детали | Рассылки: список с фильтрами и поиском → экран деталей → экран отправки |
+| Анимации и жесты | Reanimated 4 + Gesture Handler: свайп-в-архив, плавающий таб-бар-пилюля, появление списка, shake на неверный OTP |
+| UI | Тёмная тема, крупная типографика, минимум декора; gluestack-ui v5 + NativeWind v5 (Tailwind v4) на семантических токенах |
+| Архитектура | Feature-Sliced Design, публичные API слайсов, запрет глубоких импортов на уровне ESLint |
+| Состояние | Zustand + `persist`: сессия в SecureStore; TanStack Query для серверного состояния |
+| Сеть | Axios-инстанс с нормализацией ошибок и ретраями идемпотентных запросов |
+| Тесты | Jest + Testing Library: 116 тестов (домен, сторы, API, гварды, компоненты, интеграция формы) |
 
-   ```bash
-   npx expo start
-   ```
+---
 
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+## Запуск
 
 ```bash
-npm run reset-project
+npm install
+cp .env.example .env      # значения по умолчанию рабочие
+npm run ios               # или npm run android
 ```
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+`.env`:
 
-### Other setup steps
+```
+EXPO_PUBLIC_WHATSAPP_API_URL=https://ilovesanzhar.click
+EXPO_PUBLIC_WHATSAPP_ACCOUNT_ID=<id аккаунта>
+EXPO_PUBLIC_API_TIMEOUT_MS=15000
+```
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+Скрипты:
 
-## Learn more
+```bash
+npm run typecheck   # tsc --noEmit
+npm run lint        # eslint (flat config, eslint-config-expo)
+npm test            # jest
+npm run verify      # типы + линт + тесты с покрытием
+```
 
-To learn more about developing your project with Expo, look at the following resources:
+---
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+## Вход в приложение
 
-## Join the community
+Экран входа — это номер телефона и выбор роли под ним. На указанный номер уходит реальное WhatsApp-сообщение с шестизначным кодом через продовый API, дальше вводится код.
 
-Join our community of developers creating universal apps.
+Принимаются только мобильные номера Кыргызстана: код `+996` зафиксирован в поле, вводятся 9 цифр национального номера. Валидатор (`shared/lib/phone.ts`) понимает форматы `996XXXXXXXXX`, `0XXXXXXXXX` и `XXXXXXXXX`, отсекает городские коды (`3xx`, `6xx`) и номера других стран — WhatsApp на них не работает.
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+Роль берётся из переключателя, поэтому все уровни доступа проверяются на своём же номере. Исключение — три номера из демо-справочника, у них роль закреплена:
+
+| Номер | Роль |
+| --- | --- |
+| `996700123456` | Администратор |
+| `996772334455` | Менеджер |
+| `996555001122` | Наблюдатель |
+
+Если WhatsApp-аккаунт отключён и код не доставлен, вход не блокируется: показывается предупреждение, а в dev-сборке код выводится на экране.
+
+---
+
+## Архитектура
+
+### Раскладка по слоям
+
+```
+app/                        # expo-router: только роуты, тонкие обёртки над страницами
+└── (auth) | (protected)
+
+src/
+├── app/                    # FSD app layer: провайдеры, композиция приложения
+├── pages/                  # экраны целиком
+├── widgets/                # самостоятельные блоки экранов
+├── features/               # пользовательские сценарии
+├── entities/               # доменные сущности и их API
+└── shared/                 # UI-кит, транспорт, утилиты, конфиг
+```
+
+Зависимости строго сверху вниз: `app → pages → widgets → features → entities → shared`.
+Каждый слайс имеет публичный API (`index.ts`); глубокие импорты между слайсами запрещены правилом `no-restricted-imports` в ESLint.
+
+### Слайсы
+
+```
+entities/
+  session/            роли, права, сессия, persist-стор, селекторы
+  campaign/           модель рассылки, локальный API, react-query хуки, карточки
+  whatsapp-account/   реальный WhatsApp API, статусы аккаунта
+
+features/
+  auth-by-phone/      OTP-челлендж, стор авторизации, формы телефона и кода
+  access-control/     RequireAuth / RequireGuest / RequirePermission / RequireRole / PermissionGate
+  archive-campaign/   свайп-жест + оптимистичная мутация
+  filter-campaigns/   фильтры и поиск
+  send-message/       отправка сообщения через WhatsApp API
+  connect-account/    подключение аккаунта и QR
+  logout/             выход с очисткой кеша
+
+widgets/
+  campaign-list/      список со свайпом, скелетонами, pull-to-refresh
+  app-tab-bar/        плавающий таб-бар-пилюля на headless Tabs из expo-router/ui
+  session-card/       карточка сессии и матрица прав
+```
+
+### Почему `root: "./app"` в конфиге expo-router
+
+FSD требует слой `app` внутри `src`, а expo-router по умолчанию считает `src/app` директорией роутов и приоритезирует её над корневой `app/`. Чтобы оба слоя сосуществовали, корень роутинга задан явно в `app.json`: роуты — в `app/`, FSD app-слой (провайдеры) — в `src/app/`.
+
+---
+
+## Роуты и уровни защиты
+
+```
+app/
+├── (auth)/_layout.tsx              → RequireGuest
+│   └── sign-in.tsx                 /sign-in
+├── (protected)/_layout.tsx         → RequireAuth
+│   ├── (tabs)/_layout.tsx          headless Tabs + кастомный таб-бар
+│   │   ├── index.tsx               /            список рассылок
+│   │   ├── analytics.tsx           /analytics   → RequirePermission('analytics.read')
+│   │   └── profile.tsx             /profile
+│   ├── campaigns/[id]/index.tsx    /campaigns/:id
+│   ├── campaigns/[id]/send.tsx     /campaigns/:id/send → RequirePermission('campaign.send')
+│   └── admin/index.tsx             /admin       → RequireRole('admin')
+└── +not-found.tsx
+```
+
+Пять уровней защиты:
+
+1. **Группа роутов.** `(protected)` целиком закрыт `RequireAuth`; пока сессия восстанавливается из SecureStore, показывается сплэш, а не мигание экрана логина. Обратный гвард `RequireGuest` не пускает авторизованного на экран входа.
+2. **Право на раздел.** Вкладка «Аналитика» доступна только с правом `analytics.read`; наблюдатель видит экран отказа внутри вкладки.
+3. **Роль на ветку.** `/admin` требует роль не ниже `admin`.
+4. **Действие внутри экрана.** Кнопка отправки скрыта `PermissionGate`, свайп-в-архив включается только при праве `campaign.archive`.
+5. **Срок жизни сессии.** Сессия живёт 24 часа; `SessionWatcher` проверяет её при возврате приложения из фона и по таймеру, истёкшая сессия удаляется и пользователь выходит на экран входа.
+
+### Матрица прав
+
+| Право | viewer | manager | admin |
+| --- | :---: | :---: | :---: |
+| `campaign.read` | ✅ | ✅ | ✅ |
+| `campaign.archive` | — | ✅ | ✅ |
+| `campaign.send` | — | ✅ | ✅ |
+| `analytics.read` | — | ✅ | ✅ |
+| `account.read` | — | ✅ | ✅ |
+| `account.manage` | — | — | ✅ |
+
+---
+
+## Данные
+
+**Реальная сеть (axios).** `entities/whatsapp-account` работает с https://ilovesanzhar.click:
+
+- `POST /api/messages/send` — доставка OTP при входе и отправка сообщения с экрана рассылки;
+- `GET /api/accounts` — список аккаунтов и их статус в админке, с автополлингом пока статус переходный;
+- `POST /api/accounts/{id}/connect` и страница `/qr/{id}` — подключение аккаунта.
+
+Транспорт в `shared/api`: единый инстанс axios, нормализация любой ошибки в `ApiError` с человекочитаемым текстом и признаком `isRetryable`, экспоненциальные ретраи только для GET.
+
+**Локальный источник.** У публичного API нет ресурса рассылок, поэтому список и детали отдаёт детерминированный in-memory репозиторий (`entities/campaign/api`) с искусственной задержкой, фильтрами, поиском и мутациями. Он изолирован за тем же интерфейсом, что и сетевой слой: замена на реальный эндпоинт — правка одного файла.
+
+---
+
+## Анимации и жесты
+
+- **Свайп-в-архив** — `Gesture.Pan` с сопротивлением у порога, тактильным откликом при его пересечении и вылетом карточки; мутация оптимистичная, при ошибке список откатывается.
+- **Список** — появление карточек `FadeIn` и `LinearTransition` при смене фильтра.
+- **Таб-бар** — плавающая пилюля над контентом: пружинный масштаб иконки и подсветка активной вкладки.
+- **OTP** — анимация ввода символа, shake при неверном коде, автосабмит на шестой цифре, автозаполнение кода из сообщения на обеих платформах.
+- **Нажатия** — `PressableScale` с пружиной и хаптикой.
+
+Shared values используют API `.get()` / `.set()`, совместимый с включённым React Compiler.
+
+## Кроссплатформенность
+
+- Отступы считаются от `useSafeAreaInsets`, а не от `SafeAreaView`, — одинаковое поведение при edge-to-edge на Android и вырезах на iOS.
+- Тени: `elevation-*` от NativeWind вместо `shadow-*`, которые на Android не работают.
+- Клавиатура: `KeyboardAvoidingView` с поведением под платформу, `keyboardDismissMode` — `interactive` на iOS и `on-drag` на Android.
+- Текст ограничен `maxFontSizeMultiplier`, чтобы крупный системный шрифт не ломал вёрстку карточек и таб-бара.
+- Приложение всегда тёмное (`userInterfaceStyle: dark`), цвета заданы семантическими токенами в `global.css` — вид не зависит от системной темы устройства.
+- Экраны с динамическими отступами не смешивают `contentContainerStyle` и `contentContainerClassName`: класс-стили ушли бы под явный `style`, что ломает горизонтальные поля.
+
+---
+
+## Тесты
+
+```bash
+npm test
+```
+
+116 тестов, 13 наборов:
+
+- **домен** — матрица прав и иерархия ролей, жизненный цикл сессии, OTP-челлендж (попытки, срок, кулдаун повторной отправки), нормализация телефонов, шаблоны сообщений;
+- **сторы** — вход и выход, отбрасывание истёкшей сессии при восстановлении из хранилища, запись в SecureStore, полный сценарий авторизации с мокнутым WhatsApp API;
+- **API** — нормализация ответов и ошибок WhatsApp-клиента, фильтры/поиск/сортировка и мутации репозитория рассылок, классификация ошибок axios;
+- **UI** — карточка рассылки, все четыре гварда доступа, интеграционный тест формы входа (ввод номера → отправка кода → выбор роли).
+
+---
+
+## Сознательные упрощения
+
+- **OTP генерируется на устройстве.** В продакшене код должен выпускаться и проверяться на сервере — устройство не должно его знать. Здесь это осознанный компромисс: у сервиса рассылок нет эндпоинта выпуска OTP. Логика челленджа (попытки, срок, кулдаун) вынесена в чистый модуль и покрыта тестами, поэтому переезд на серверную проверку затрагивает только `auth-store`.
+- **Роль выбирается на экране входа** — чтобы проверить все уровни доступа без реальной системы пользователей; номера из демо-справочника роль перекрывают. В продакшене роль приходит с бэкенда вместе с сессией.
+- **Рассылки живут локально** — см. раздел «Данные».
+- **Компоненты gluestack-ui v5 (alpha) вендорятся в репозиторий** по дизайну самой библиотеки. В трёх файлах стоит `@ts-nocheck`: типы alpha-версии расходятся с типами NativeWind v5 preview. Это отмечено в самих файлах и не влияет на код приложения.
