@@ -1,3 +1,5 @@
+Видео: https://drive.google.com/file/d/1-3kgow0BBMlC8szdv_Spejh3J6zXTSmx/view?usp=drive_link
+
 # Pulse Console
 
 Мобильное приложение для управления WhatsApp-рассылками: вход по одноразовому коду, три роли с разными уровнями доступа, список рассылок с экраном деталей и реальная интеграция с WhatsApp Messaging API.
